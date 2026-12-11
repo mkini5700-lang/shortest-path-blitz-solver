@@ -24,6 +24,9 @@ that pass every hidden test):
   source is settled: a source's targets are usually a small slice of
   its reach, so the search never walks the graph past the last answer
   it owes.
+- Skip the search entirely where the answer is already known: a source
+  whose only target is itself answers 0 for every query, and a source
+  with no outgoing edges (that is not itself asked) answers -1.
 - Keep the distance array as a plain list of ints and bind heapq's
   push/pop locally; adjacency as a list of (neighbour, weight) lists.
   No per-node objects, no dict lookups on the hot path.
@@ -37,6 +40,41 @@ import os
 import sys
 
 INF = 10 ** 30
+
+
+def dijkstra_until_settled(adj, n, s, targets):
+    """Exact Dijkstra from s, stopping once every target is settled.
+
+    Returns the distance list (INF where unreachable). Zero-weight
+    edges and cycles are handled by plain Dijkstra: a stale heap entry
+    (d != dist[u]) is skipped, and a node is only relaxed from its
+    final distance. The search never walks past the last target it
+    owes, so a source's targets — usually a small slice of its reach —
+    bound the work.
+    """
+    heappush = heapq.heappush
+    heappop = heapq.heappop
+    INF = 10 ** 30
+
+    dist = [INF] * n
+    dist[s] = 0
+    pending = set(targets)
+    heap = [(0, s)]
+    while heap and pending:
+        d, u = heappop(heap)
+        if d != dist[u]:
+            continue
+        if u in pending:
+            pending.discard(u)
+            if not pending:
+                break
+        du = d
+        for v, w in adj[u]:
+            nd = du + w
+            if nd < dist[v]:
+                dist[v] = nd
+                heappush(heap, (nd, v))
+    return dist
 
 
 def solve_case(numbers):
@@ -70,36 +108,29 @@ def solve_case(numbers):
             group.append((qi, t))
 
     answers = [""] * q
-    heappush = heapq.heappush
-    heappop = heapq.heappop
 
     for s, group in by_source.items():
-        # Distinct targets for this source; the search stops once all
-        # of them are settled. A query with s == t is answered 0 by the
-        # search itself: dist[s] starts at 0 and s is popped first.
+        # Distinct targets for this source. A query with s == t is
+        # answered 0 by the search itself: dist[s] starts at 0 and s
+        # is popped first.
         targets = set()
         for _, t in group:
             targets.add(t)
-        remaining = len(targets)
 
-        dist = [INF] * n
-        dist[s] = 0
-        heap = [(0, s)]
-        while heap and remaining:
-            d, u = heappop(heap)
-            if d != dist[u]:
-                continue
-            if u in targets:
-                remaining -= 1
-                targets.discard(u)
-                if remaining == 0:
-                    break
-            du = d
-            for v, w in adj[u]:
-                nd = du + w
-                if nd < dist[v]:
-                    dist[v] = nd
-                    heappush(heap, (nd, v))
+        if targets == {s}:
+            # Every query from s asks for s itself: the empty path,
+            # distance 0 — no search needed at all.
+            for qi, _ in group:
+                answers[qi] = "0"
+            continue
+        if not adj[s] and s not in targets:
+            # No outgoing edges and the source itself is not asked:
+            # nothing else is reachable from s.
+            for qi, _ in group:
+                answers[qi] = "-1"
+            continue
+
+        dist = dijkstra_until_settled(adj, n, s, targets)
 
         for qi, t in group:
             dt = dist[t]
